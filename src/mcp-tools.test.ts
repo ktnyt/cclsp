@@ -13,6 +13,7 @@ const SRC_TEST = join(tmpdir(), 'src', 'test.ts');
 const SRC_OTHER = join(tmpdir(), 'src', 'other.ts');
 
 type MockLSPClient = {
+  getDefinitionMode: ReturnType<typeof jest.fn>;
   findSymbolsByName: ReturnType<typeof jest.fn>;
   findDefinition: ReturnType<typeof jest.fn>;
   findReferences: ReturnType<typeof jest.fn>;
@@ -23,6 +24,7 @@ type MockLSPClient = {
 
 function createMockClient(): MockLSPClient {
   return {
+    getDefinitionMode: jest.fn(() => 'symbol'),
     findSymbolsByName: jest.fn(),
     findDefinition: jest.fn(),
     findReferences: jest.fn(),
@@ -52,6 +54,66 @@ describe('MCP Tool Handlers', () => {
   });
 
   describe('find_definition', () => {
+    it('should find definition by position in position mode', async () => {
+      mockClient.getDefinitionMode.mockReturnValue('position');
+      mockClient.findDefinition.mockResolvedValue([
+        {
+          uri: pathToUri(SRC_IMPL),
+          range: {
+            start: { line: 10, character: 5 },
+            end: { line: 10, character: 17 },
+          },
+        },
+      ]);
+
+      const result = await findDefinitionTool.handler(
+        { file_path: 'test.ts', line: 5, character: 10 },
+        asClient(mockClient)
+      );
+
+      expect(result.content[0]?.text).toContain('Results for definition lookup at test.ts:5:10');
+      expect(result.content[0]?.text).toContain(`${uriToPath(pathToUri(SRC_IMPL))}:11:6`);
+      expect(mockClient.findDefinition).toHaveBeenCalledWith(resolve('test.ts'), {
+        line: 4,
+        character: 9,
+      });
+      expect(mockClient.findSymbolsByName).not.toHaveBeenCalled();
+    });
+
+    it('should render non-file definition URIs without throwing', async () => {
+      mockClient.getDefinitionMode.mockReturnValue('position');
+      mockClient.findDefinition.mockResolvedValue([
+        {
+          uri: 'jrt:/java.base/java/lang/String.class',
+          range: {
+            start: { line: 12, character: 3 },
+            end: { line: 12, character: 9 },
+          },
+        },
+      ]);
+
+      const result = await findDefinitionTool.handler(
+        { file_path: 'test.ts', line: 5, character: 10 },
+        asClient(mockClient)
+      );
+
+      expect(result.content[0]?.text).toContain('Results for definition lookup at test.ts:5:10');
+      expect(result.content[0]?.text).toContain('jrt:/java.base/java/lang/String.class:13:4');
+    });
+
+    it('should require coordinates in position mode', async () => {
+      mockClient.getDefinitionMode.mockReturnValue('position');
+
+      const result = await findDefinitionTool.handler(
+        { file_path: 'test.ts' },
+        asClient(mockClient)
+      );
+
+      expect(result.content[0]?.text).toContain(
+        'find_definition in position mode requires "line" and "character".'
+      );
+    });
+
     it('should find definition via symbol name lookup', async () => {
       mockClient.findSymbolsByName.mockResolvedValue({
         matches: [
@@ -212,6 +274,17 @@ describe('MCP Tool Handlers', () => {
       );
 
       expect(result.content[0]?.text).toContain('no definitions could be retrieved');
+    });
+
+    it('should require symbol_name in symbol mode', async () => {
+      const result = await findDefinitionTool.handler(
+        { file_path: 'test.ts' },
+        asClient(mockClient)
+      );
+
+      expect(result.content[0]?.text).toContain(
+        'find_definition in symbol mode requires "symbol_name".'
+      );
     });
   });
 

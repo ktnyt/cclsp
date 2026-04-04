@@ -24,6 +24,7 @@ import type {
   CallHierarchyItem,
   CallHierarchyOutgoingCall,
   Config,
+  DefinitionMode,
   Diagnostic,
   LSPServerConfig,
   Location,
@@ -41,6 +42,10 @@ export class LSPClient {
 
   constructor(configPath?: string) {
     this.config = loadConfig(configPath);
+  }
+
+  getDefinitionMode(filePath: string): DefinitionMode {
+    return this.getServerForFile(filePath)?.definition_mode ?? 'symbol';
   }
 
   private getServerForFile(filePath: string): LSPServerConfig | null {

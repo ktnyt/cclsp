@@ -708,7 +708,20 @@ export async function workspaceSymbol(
   const result = await serverState.transport.sendRequest(method, { query }, timeout);
 
   if (Array.isArray(result)) {
-    return result as SymbolInformation[];
+    const symbols = result as SymbolInformation[];
+    const seen = new Set<string>();
+
+    return symbols.filter((symbol) => {
+      const start = symbol.location.range.start;
+      const key = `${symbol.name}|${symbol.kind}|${symbol.location.uri}|${start.line}|${start.character}`;
+
+      if (seen.has(key)) {
+        return false;
+      }
+
+      seen.add(key);
+      return true;
+    });
   }
 
   return [];

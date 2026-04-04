@@ -1209,6 +1209,40 @@ describe('LSPClient', () => {
 
       expect(result).toEqual([]);
     });
+
+    it('should deduplicate identical workspace symbols', async () => {
+      const client = new LSPClient(TEST_CONFIG_PATH);
+
+      const duplicateSymbol = {
+        name: 'testFunction',
+        kind: 12,
+        location: {
+          uri: pathToUri(MOCK_TEST_TS),
+          range: {
+            start: { line: 0, character: 0 },
+            end: { line: 0, character: 20 },
+          },
+        },
+      };
+
+      const mockTransport = createMockTransport({
+        sendRequest: jest.fn().mockResolvedValue([duplicateSymbol, duplicateSymbol]),
+      });
+
+      const mockServerState = {
+        initializationPromise: Promise.resolve(),
+        process: { stdin: { write: jest.fn() } },
+        transport: mockTransport,
+        initialized: true,
+        adapter: undefined,
+      };
+
+      (client as any).serverManager.getRunningServers().set('test-key', mockServerState);
+
+      const result = await client.workspaceSymbol('test');
+
+      expect(result).toEqual([duplicateSymbol]);
+    });
   });
 
   describe('findImplementation', () => {
