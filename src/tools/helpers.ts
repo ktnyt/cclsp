@@ -10,11 +10,19 @@ export function resolvePath(filePath: string): string {
 export function formatLocations(locations: Location[]): string {
   return locations
     .map((loc) => {
-      const filePath = uriToPath(loc.uri);
+      const filePath = formatLocationUri(loc.uri);
       const { start } = loc.range;
       return `${filePath}:${start.line + 1}:${start.character + 1}`;
     })
     .join('\n');
+}
+
+export function formatLocationUri(uri: string): string {
+  try {
+    return uriToPath(uri);
+  } catch {
+    return uri;
+  }
 }
 
 export function textResult(text: string): ToolResult {

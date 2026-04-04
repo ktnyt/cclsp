@@ -80,6 +80,27 @@ describe('MCP Tool Handlers', () => {
       expect(mockClient.findSymbolsByName).not.toHaveBeenCalled();
     });
 
+    it('should render non-file definition URIs without throwing', async () => {
+      mockClient.getDefinitionMode.mockReturnValue('position');
+      mockClient.findDefinition.mockResolvedValue([
+        {
+          uri: 'jrt:/java.base/java/lang/String.class',
+          range: {
+            start: { line: 12, character: 3 },
+            end: { line: 12, character: 9 },
+          },
+        },
+      ]);
+
+      const result = await findDefinitionTool.handler(
+        { file_path: 'test.ts', line: 5, character: 10 },
+        asClient(mockClient)
+      );
+
+      expect(result.content[0]?.text).toContain('Results for definition lookup at test.ts:5:10');
+      expect(result.content[0]?.text).toContain('jrt:/java.base/java/lang/String.class:13:4');
+    });
+
     it('should require coordinates in position mode', async () => {
       mockClient.getDefinitionMode.mockReturnValue('position');
 
