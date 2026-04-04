@@ -6,13 +6,21 @@ import type { ToolDefinition } from './registry.js';
 export const findDefinitionTool: ToolDefinition = {
   name: 'find_definition',
   description:
-    'Find the definition of a symbol by name and kind in a file. Returns definitions for all matching symbols.',
+    'Find the definition of a symbol. In position mode it uses line and character; in symbol mode it uses symbol_name and symbol_kind.',
   inputSchema: {
     type: 'object',
     properties: {
       file_path: {
         type: 'string',
         description: 'The path to the file',
+      },
+      line: {
+        type: 'number',
+        description: 'The line number (1-indexed)',
+      },
+      character: {
+        type: 'number',
+        description: 'The character position in the line (1-indexed)',
       },
       symbol_name: {
         type: 'string',
@@ -23,15 +31,55 @@ export const findDefinitionTool: ToolDefinition = {
         description: 'The kind of symbol (function, class, variable, method, etc.)',
       },
     },
-    required: ['file_path', 'symbol_name'],
+    required: ['file_path'],
   },
   handler: async (args, client) => {
-    const { file_path, symbol_name, symbol_kind } = args as {
+    const { file_path, line, character, symbol_name, symbol_kind } = args as {
       file_path: string;
-      symbol_name: string;
+      line?: number;
+      character?: number;
+      symbol_name?: string;
       symbol_kind?: string;
     };
     const absolutePath = resolvePath(file_path);
+    const definitionMode = client.getDefinitionMode(absolutePath);
+
+    if (definitionMode === 'position') {
+      if (typeof line !== 'number' || typeof character !== 'number') {
+        return textResult(
+          'find_definition in position mode requires "line" and "character".'
+        );
+      }
+
+      try {
+        const locations = await client.findDefinition(absolutePath, {
+          line: line - 1,
+          character: character - 1,
+        });
+        logger.debug(`[find_definition] findDefinition returned ${locations.length} locations\n`);
+
+        if (locations.length === 0) {
+          return textResult(
+            `No definition found at ${file_path}:${line}:${character}. Please verify the position and ensure the language server is properly configured.`
+          );
+        }
+
+        return textResult(
+          `Results for definition lookup at ${file_path}:${line}:${character}:\n${formatLocations(locations)}`
+        );
+      } catch (error) {
+        logger.error(`[find_definition] Error finding definition: ${error}\n`);
+        return textResult(
+          `Error finding definition: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    }
+
+    if (typeof symbol_name !== 'string' || symbol_name.length === 0) {
+      return textResult(
+        'find_definition in symbol mode requires "symbol_name".'
+      );
+    }
 
     const result = await client.findSymbolsByName(absolutePath, symbol_name, symbol_kind);
     const { matches: symbolMatches, warning } = result;

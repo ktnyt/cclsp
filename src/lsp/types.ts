@@ -5,6 +5,7 @@ export type {
   CallHierarchyOutgoingCall,
   CodeDescription,
   Config,
+  DefinitionMode,
   DefinitionResult,
   Diagnostic,
   DiagnosticRelatedInformation,

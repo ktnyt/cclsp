@@ -285,6 +285,12 @@ Alternatively, create an `cclsp.json` configuration file manually:
       "extensions": ["js", "ts", "jsx", "tsx"],
       "command": ["npx", "--", "typescript-language-server", "--stdio"],
       "rootDir": "."
+    },
+    {
+      "extensions": ["kt", "kts", "java"],
+      "command": ["kotlin-lsp", "--stdio"],
+      "rootDir": ".",
+      "definition_mode": "position"
     }
   ]
 }
@@ -297,6 +303,9 @@ Alternatively, create an `cclsp.json` configuration file manually:
 - `rootDir`: Working directory for the LSP server (optional, defaults to ".")
 - `restartInterval`: Auto-restart interval in minutes (optional)
 - `initializationOptions`: LSP server initialization options (optional)
+- `definition_mode`: Strategy for `find_definition` (optional, defaults to `"symbol"`)
+  - `"symbol"`: find by `symbol_name` and optional `symbol_kind`, then resolve definition
+  - `"position"`: resolve directly from `line` and `character`
 
 The `initializationOptions` field allows you to customize how each LSP server initializes. This is particularly useful for servers like `pylsp` (Python) that have extensive plugin configurations, or servers like `devsense-php-ls` that require specific settings.
 
@@ -380,13 +389,21 @@ The server exposes these MCP tools:
 
 ### `find_definition`
 
-Find the definition of a symbol by name and kind in a file. Returns definitions for all matching symbols.
+Find the definition of a symbol.
+
+The required parameters depend on the server's `definition_mode`:
+- `symbol` mode:
+  Uses `symbol_name` and optional `symbol_kind`. This is the default and is useful when an LLM knows the symbol name but may not know the exact cursor position.
+- `position` mode:
+  Uses `line` and `character`. This is useful for languages like Kotlin/Java where true go-to-definition should start from a usage site.
 
 **Parameters:**
 
 - `file_path`: The path to the file
-- `symbol_name`: The name of the symbol
-- `symbol_kind`: The kind of symbol (function, class, variable, method, etc.) (optional)
+- `line`: The line number (1-indexed), required in `position` mode
+- `character`: The character position in the line (1-indexed), required in `position` mode
+- `symbol_name`: The name of the symbol, required in `symbol` mode
+- `symbol_kind`: The kind of symbol (function, class, variable, method, etc.) (optional, `symbol` mode)
 
 ### `find_references`
 
@@ -446,13 +463,31 @@ Manually restart LSP servers. Can restart servers for specific file extensions o
 
 ### Finding Function Definitions
 
-When Claude needs to understand how a function works:
+When Claude needs to understand how a function works in `symbol` mode:
 
 ```
 Claude: Let me find the definition of the `processRequest` function
 > Using cclsp.find_definition with symbol_name="processRequest", symbol_kind="function"
 
 Result: Found definition at src/handlers/request.ts:127:1
+```
+
+For Kotlin/Java projects configured with `"definition_mode": "position"`:
+
+```json
+{
+  "extensions": ["kt", "kts", "java"],
+  "command": ["kotlin-lsp", "--stdio"],
+  "rootDir": ".",
+  "definition_mode": "position"
+}
+```
+
+```
+Claude: Let me jump to the definition from this usage site
+> Using cclsp.find_definition with file_path="src/main/kotlin/App.kt", line=146, character=52
+
+Result: Found definition at src/main/kotlin/McpServerConfiguration.kt:17:5
 ```
 
 ### Finding All References

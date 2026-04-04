@@ -1,9 +1,12 @@
+export type DefinitionMode = 'position' | 'symbol';
+
 export interface LSPServerConfig {
   extensions: string[];
   command: string[];
   rootDir?: string;
   restartInterval?: number; // in minutes, optional auto-restart interval
   initializationOptions?: unknown; // LSP initialization options
+  definition_mode?: DefinitionMode;
 }
 
 export interface Config {
