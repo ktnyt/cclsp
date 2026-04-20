@@ -4,6 +4,7 @@ export interface LSPServerConfig {
   rootDir?: string;
   restartInterval?: number; // in minutes, optional auto-restart interval
   initializationOptions?: unknown; // LSP initialization options
+  settings?: Record<string, unknown>; // workspace/didChangeConfiguration settings
 }
 
 export interface Config {
