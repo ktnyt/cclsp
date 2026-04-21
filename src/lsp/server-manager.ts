@@ -273,6 +273,13 @@ export class ServerManager {
     // Send the initialized notification after receiving the initialize response
     transport.sendNotification('initialized', {});
 
+    // Send workspace/didChangeConfiguration so servers that trigger indexing
+    // or read settings from this notification (e.g. Perl::LanguageServer) can
+    // start their background workspace parser.
+    transport.sendNotification('workspace/didChangeConfiguration', {
+      settings: serverConfig.settings ?? {},
+    });
+
     // Wait for the server to send the initialized notification back with timeout
     const INITIALIZATION_TIMEOUT = 3000; // 3 seconds
     try {

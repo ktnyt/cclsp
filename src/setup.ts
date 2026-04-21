@@ -95,6 +95,16 @@ const DETAILED_INSTALL_GUIDES = {
       'Verify installation with: intelephense --version',
     ],
   },
+  perl: {
+    title: 'Perl Language Server (Perl::LanguageServer)',
+    commands: ['cpanm Perl::LanguageServer'],
+    notes: [
+      'Requires Perl 5.16+ and cpanm (App::cpanminus) to be installed',
+      'Depends on IO::AIO and AnyEvent::AIO (installed automatically by cpanm)',
+      'May require libperl-dev (Debian/Ubuntu) or perl-devel (RHEL/Fedora) for XS compilation',
+      'Verify installation with: perl -MPerl::LanguageServer -e "print $Perl::LanguageServer::VERSION"',
+    ],
+  },
   vue: {
     title: 'Vue.js Language Server (Volar)',
     commands: ['npm install -g @vue/language-server'],
@@ -128,6 +138,7 @@ const AUTO_INSTALL_COMMANDS = {
   ],
   ruby: ['gem', 'install', 'solargraph'],
   php: ['npm', 'install', '-g', 'intelephense'],
+  perl: ['cpanm', '--notest', 'Perl::LanguageServer'],
   vue: ['npm', 'install', '-g', '@vue/language-server'],
   svelte: ['npm', 'install', '-g', 'svelte-language-server'],
 };

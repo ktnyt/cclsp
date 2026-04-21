@@ -9,6 +9,7 @@ export interface LanguageServerConfig {
   installRequired?: boolean;
   restartInterval?: number; // Default restart interval in minutes
   initializationOptions?: unknown; // Default LSP initialization options
+  settings?: Record<string, unknown>; // workspace/didChangeConfiguration settings
 }
 
 export const LANGUAGE_SERVERS: LanguageServerConfig[] = [
@@ -102,6 +103,24 @@ export const LANGUAGE_SERVERS: LanguageServerConfig[] = [
     command: ['intelephense', '--stdio'],
     installInstructions: 'npm install -g intelephense',
     description: 'PHP language server with advanced features',
+    installRequired: true,
+  },
+  {
+    name: 'perl',
+    displayName: 'Perl',
+    extensions: ['pl', 'pm', 't'],
+    command: [
+      'perl',
+      '-MPerl::LanguageServer',
+      '-e',
+      'Perl::LanguageServer::run',
+      '--',
+      '--port',
+      '0',
+      '--stdio',
+    ],
+    installInstructions: 'cpanm Perl::LanguageServer',
+    description: 'Perl language server with code intelligence',
     installRequired: true,
   },
   {
@@ -200,6 +219,7 @@ export function generateConfig(selectedLanguages: string[]): object {
         rootDir: string;
         restartInterval?: number;
         initializationOptions?: unknown;
+        settings?: Record<string, unknown>;
       } = {
         extensions: server.extensions,
         command: server.command,
@@ -214,6 +234,11 @@ export function generateConfig(selectedLanguages: string[]): object {
       // Add initializationOptions if specified for the server
       if (server.initializationOptions) {
         config.initializationOptions = server.initializationOptions;
+      }
+
+      // Add settings if specified for the server
+      if (server.settings) {
+        config.settings = server.settings;
       }
 
       return config;
