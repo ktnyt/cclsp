@@ -134,6 +134,34 @@ export function isDocumentSymbolArray(
   return 'range' in firstSymbol && 'selectionRange' in firstSymbol;
 }
 
+/**
+ * Refine a selectionRange start position to point at the actual symbol name.
+ * Some LSP servers (e.g. Perl::LanguageServer) set a selectionRange that
+ * includes the keyword (e.g. `sub `) or is truncated, so selectionRange.start
+ * may not land on the identifier.  This searches the selectionRange line for
+ * the symbol name and returns the precise position.
+ */
+export function refineSymbolPosition(
+  filePath: string,
+  symbolName: string,
+  selectionRange: { start: Position; end: Position }
+): Position {
+  try {
+    const fileContent = readFileSync(filePath, 'utf-8');
+    const lines = fileContent.split('\n');
+    const line = lines[selectionRange.start.line];
+    if (line) {
+      const idx = line.indexOf(symbolName, selectionRange.start.character);
+      if (idx !== -1) {
+        return { line: selectionRange.start.line, character: idx };
+      }
+    }
+  } catch {
+    // fall through
+  }
+  return selectionRange.start;
+}
+
 export function findSymbolPositionInFile(filePath: string, symbol: SymbolInformation): Position {
   try {
     const fileContent = readFileSync(filePath, 'utf-8');
@@ -464,13 +492,14 @@ export async function findSymbolsByName(
       );
 
       if (nameMatches && kindMatches) {
+        const position = refineSymbolPosition(filePath, symbol.name, symbol.selectionRange);
         logger.debug(
-          `[DEBUG findSymbolsByName] DocumentSymbol match: ${symbol.name} (kind=${symbol.kind}) using selectionRange ${symbol.selectionRange.start.line}:${symbol.selectionRange.start.character}\n`
+          `[DEBUG findSymbolsByName] DocumentSymbol match: ${symbol.name} (kind=${symbol.kind}) at ${position.line}:${position.character}\n`
         );
         matches.push({
           name: symbol.name,
           kind: symbol.kind,
-          position: symbol.selectionRange.start,
+          position,
           range: symbol.range,
           detail: symbol.detail,
         });
@@ -525,7 +554,7 @@ export async function findSymbolsByName(
           fallbackMatches.push({
             name: symbol.name,
             kind: symbol.kind,
-            position: symbol.selectionRange.start,
+            position: refineSymbolPosition(filePath, symbol.name, symbol.selectionRange),
             range: symbol.range,
             detail: symbol.detail,
           });
