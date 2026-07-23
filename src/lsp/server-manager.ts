@@ -6,6 +6,7 @@ import { adapterRegistry } from './adapters/registry.js';
 import { DiagnosticsCache } from './diagnostics.js';
 import { DocumentManager } from './document-manager.js';
 import { JsonRpcTransport } from './json-rpc.js';
+import { terminateProcessTree } from './process-tree.js';
 import type {
   Diagnostic,
   InitializeParams,
@@ -28,12 +29,19 @@ import type {
 export class ServerManager {
   private readonly servers: Map<string, ServerState> = new Map();
   private readonly serversStarting: Map<string, Promise<ServerState>> = new Map();
+  private readonly serversStopping: WeakMap<ServerState, Promise<void>> = new WeakMap();
+  private disposePromise: Promise<void> | undefined;
+  private disposed = false;
 
   /**
    * Get or start a server for the given config.
    * Handles concurrency: if a server is already starting, waits for that instead of starting a duplicate.
    */
   async getServer(serverConfig: LSPServerConfig): Promise<ServerState> {
+    if (this.disposed) {
+      throw new Error('Cannot start an LSP server while cclsp is shutting down');
+    }
+
     const key = JSON.stringify(serverConfig);
 
     // Check if server already exists
@@ -63,6 +71,10 @@ export class ServerManager {
 
     try {
       const serverState = await startPromise;
+      if (this.disposed) {
+        await this.stopServer(serverState);
+        throw new Error('LSP server startup was cancelled because cclsp is shutting down');
+      }
       this.servers.set(key, serverState);
       this.serversStarting.delete(key);
       logger.debug('[DEBUG getServer] Server started and cached\n');
@@ -83,14 +95,28 @@ export class ServerManager {
   /**
    * Terminate all running servers and clean up resources.
    */
-  dispose(): void {
-    for (const serverState of this.servers.values()) {
-      if (serverState.restartTimer) {
-        clearTimeout(serverState.restartTimer);
-      }
-      serverState.process.kill();
+  dispose(): Promise<void> {
+    if (this.disposePromise) {
+      return this.disposePromise;
     }
-    this.servers.clear();
+
+    this.disposed = true;
+    this.disposePromise = (async () => {
+      const startingResults = await Promise.allSettled(this.serversStarting.values());
+      const serversToStop = new Set(this.servers.values());
+      for (const result of startingResults) {
+        if (result.status === 'fulfilled') {
+          serversToStop.add(result.value);
+        }
+      }
+      await Promise.allSettled(
+        [...serversToStop].map((serverState) => this.stopServer(serverState))
+      );
+      this.servers.clear();
+      this.serversStarting.clear();
+    })();
+
+    return this.disposePromise;
   }
 
   private isPylspServer(serverConfig: LSPServerConfig): boolean {
@@ -105,6 +131,7 @@ export class ServerManager {
     const childProcess = spawn(command, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
       cwd: serverConfig.rootDir || process.cwd(),
+      detached: process.platform !== 'win32',
     });
 
     let initializationResolve: (() => void) | undefined;
@@ -171,6 +198,9 @@ export class ServerManager {
         serverState.restartTimer = undefined;
       }
       this.servers.delete(key);
+      void this.stopServer(serverState).catch((error) => {
+        logger.error(`Failed to clean up exited LSP server tree for ${desc}: ${error}\n`);
+      });
     });
 
     childProcess.on('error', (error) => {
@@ -263,41 +293,46 @@ export class ServerManager {
       };
     }
 
-    // Allow adapter to customize initialization parameters
-    const finalParams = adapter?.customizeInitializeParams
-      ? adapter.customizeInitializeParams(initializeParams)
-      : initializeParams;
-
-    const initResult = await transport.sendRequest('initialize', finalParams);
-
-    // Send the initialized notification after receiving the initialize response
-    transport.sendNotification('initialized', {});
-
-    // Wait for the server to send the initialized notification back with timeout
-    const INITIALIZATION_TIMEOUT = 3000; // 3 seconds
     try {
-      await Promise.race([
-        initializationPromise,
-        new Promise<void>((_, reject) =>
-          setTimeout(() => reject(new Error('Initialization timeout')), INITIALIZATION_TIMEOUT)
-        ),
-      ]);
-    } catch (error) {
-      // If timeout or initialization fails, mark as initialized anyway
-      logger.debug(
-        `[DEBUG startServer] Initialization timeout or failed for ${serverConfig.command.join(' ')}, proceeding anyway: ${error}\n`
-      );
-      serverState.initialized = true;
-      if (serverState.initializationResolve) {
-        serverState.initializationResolve();
-        serverState.initializationResolve = undefined;
+      // Allow adapter to customize initialization parameters
+      const finalParams = adapter?.customizeInitializeParams
+        ? adapter.customizeInitializeParams(initializeParams)
+        : initializeParams;
+
+      await transport.sendRequest('initialize', finalParams);
+
+      // Send the initialized notification after receiving the initialize response
+      transport.sendNotification('initialized', {});
+
+      // Wait for the server to send the initialized notification back with timeout
+      const INITIALIZATION_TIMEOUT = 3000; // 3 seconds
+      try {
+        await Promise.race([
+          initializationPromise,
+          new Promise<void>((_, reject) =>
+            setTimeout(() => reject(new Error('Initialization timeout')), INITIALIZATION_TIMEOUT)
+          ),
+        ]);
+      } catch (error) {
+        // If timeout or initialization fails, mark as initialized anyway
+        logger.debug(
+          `[DEBUG startServer] Initialization timeout or failed for ${serverConfig.command.join(' ')}, proceeding anyway: ${error}\n`
+        );
+        serverState.initialized = true;
+        if (serverState.initializationResolve) {
+          serverState.initializationResolve();
+          serverState.initializationResolve = undefined;
+        }
       }
+
+      // Set up auto-restart timer if configured
+      this.setupRestartTimer(serverState);
+
+      return serverState;
+    } catch (error) {
+      await this.stopServer(serverState);
+      throw error;
     }
-
-    // Set up auto-restart timer if configured
-    this.setupRestartTimer(serverState);
-
-    return serverState;
   }
 
   private handleMessage(message: LSPMessage, serverState?: ServerState) {
@@ -374,39 +409,58 @@ export class ServerManager {
       );
 
       serverState.restartTimer = setTimeout(() => {
-        this.restartServer(serverState);
+        void this.restartServer(serverState).catch((error) => {
+          logger.error(`[restartServer] Failed to restart LSP server: ${error}\n`);
+        });
       }, intervalMs);
     }
   }
 
-  private async restartServer(serverState: ServerState): Promise<void> {
-    const key = JSON.stringify(serverState.config);
+  async restartServer(serverState: ServerState): Promise<ServerState> {
+    if (this.disposed) {
+      throw new Error('Cannot restart an LSP server while cclsp is shutting down');
+    }
+
     logger.info(
       `[DEBUG restartServer] Restarting LSP server for ${serverState.config.command.join(' ')}\n`
     );
 
-    // Clear existing timer
-    if (serverState.restartTimer) {
-      clearTimeout(serverState.restartTimer);
-      serverState.restartTimer = undefined;
+    await this.stopServer(serverState);
+    const newServerState = await this.getServer(serverState.config);
+    logger.info(
+      `[DEBUG restartServer] Successfully restarted LSP server for ${serverState.config.command.join(' ')}\n`
+    );
+    return newServerState;
+  }
+
+  private stopServer(serverState: ServerState): Promise<void> {
+    const existingStop = this.serversStopping.get(serverState);
+    if (existingStop) {
+      return existingStop;
     }
 
-    // Terminate old server
-    serverState.process.kill();
+    const stopPromise = (async () => {
+      if (serverState.restartTimer) {
+        clearTimeout(serverState.restartTimer);
+        serverState.restartTimer = undefined;
+      }
 
-    // Remove from servers map
-    this.servers.delete(key);
+      this.servers.delete(JSON.stringify(serverState.config));
+      await terminateProcessTree(serverState.process, async () => {
+        try {
+          await serverState.transport.sendRequest('shutdown', null, 500);
+        } catch (error) {
+          logger.debug(
+            `[stopServer] LSP shutdown request failed for ${serverState.config.command.join(' ')}: ${error}\n`
+          );
+        }
 
-    try {
-      // Start new server
-      const newServerState = await this.startServer(serverState.config);
-      this.servers.set(key, newServerState);
+        serverState.transport.sendNotification('exit', null);
+      });
+      serverState.transport.rejectAllPending('LSP server stopped');
+    })();
 
-      logger.info(
-        `[DEBUG restartServer] Successfully restarted LSP server for ${serverState.config.command.join(' ')}\n`
-      );
-    } catch (error) {
-      logger.error(`[DEBUG restartServer] Failed to restart LSP server: ${error}\n`);
-    }
+    this.serversStopping.set(serverState, stopPromise);
+    return stopPromise;
   }
 }

@@ -7,7 +7,8 @@ bun.lockb
 
 # Build output
 out/
-dist/
+dist/*
+!dist/index.js
 build/
 *.tgz
 *.tsbuildinfo

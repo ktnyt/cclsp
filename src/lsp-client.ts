@@ -132,11 +132,11 @@ export class LSPClient {
     );
 
     // Collect servers to restart
-    const serversToRestart: Array<{ key: string; state: ServerState }> = [];
+    const serversToRestart: ServerState[] = [];
 
-    for (const [key, serverState] of this.serverManager.getRunningServers().entries()) {
+    for (const serverState of this.serverManager.getRunningServers().values()) {
       if (!extensions || extensions.some((ext) => serverState.config.extensions.includes(ext))) {
-        serversToRestart.push({ key, state: serverState });
+        serversToRestart.push(serverState);
       }
     }
 
@@ -148,22 +148,11 @@ export class LSPClient {
     }
 
     // Restart each server by disposing and re-getting via serverManager
-    for (const { state } of serversToRestart) {
+    for (const state of serversToRestart) {
       const serverDesc = `${state.config.command.join(' ')} (${state.config.extensions.join(', ')})`;
 
       try {
-        // Clear existing timer
-        if (state.restartTimer) {
-          clearTimeout(state.restartTimer);
-          state.restartTimer = undefined;
-        }
-
-        // Terminate old server
-        state.process.kill();
-
-        // Remove from running servers and start new one
-        this.serverManager.getRunningServers().delete(JSON.stringify(state.config));
-        await this.serverManager.getServer(state.config);
+        await this.serverManager.restartServer(state);
 
         restarted.push(serverDesc);
         logger.debug(`[restartServers] Successfully restarted: ${serverDesc}\n`);
@@ -387,7 +376,7 @@ export class LSPClient {
     }
   }
 
-  dispose(): void {
-    this.serverManager.dispose();
+  dispose(): Promise<void> {
+    return this.serverManager.dispose();
   }
 }
