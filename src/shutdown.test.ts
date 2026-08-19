@@ -102,6 +102,21 @@ describe('installShutdownHandlers', () => {
     expect(fake.exit).toHaveBeenCalledTimes(1);
   });
 
+  // Disposal kills child processes, which can fail; exiting anyway is the whole
+  // point of the handler.
+  it('still exits when disposal throws', () => {
+    const fake = createFakeProcess();
+    const dispose = jest.fn(() => {
+      throw new Error('kill EPERM');
+    });
+    installShutdownHandlers({ dispose }, fake.proc);
+
+    fake.fireStdin('end');
+
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(fake.exit).toHaveBeenCalledWith(0);
+  });
+
   it('returns a shutdown function that follows the same path', () => {
     const fake = createFakeProcess();
     const dispose = jest.fn();

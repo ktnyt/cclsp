@@ -1,3 +1,5 @@
+import { logger } from './logger.js';
+
 /** Anything holding resources that must be released before exit. */
 export interface Disposable {
   dispose(): void;
@@ -47,8 +49,17 @@ export function installShutdownHandlers(
     // Signals can arrive together, and stdin emits both `end` and `close`.
     if (shuttingDown) return;
     shuttingDown = true;
-    client.dispose();
-    proc.exit(code);
+    // Exiting is the point. `ServerManager.dispose()` kills each child without a
+    // guard, and `kill()` can throw (EPERM on a process we no longer own), so a
+    // failed disposal must not leave us running — that is the orphan leak this
+    // module exists to close.
+    try {
+      client.dispose();
+    } catch (error) {
+      logger.error(`Failed to dispose LSP servers during shutdown: ${error}\n`);
+    } finally {
+      proc.exit(code);
+    }
   };
 
   for (const signal of SIGNALS) {
