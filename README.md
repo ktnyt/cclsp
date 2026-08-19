@@ -297,6 +297,7 @@ Alternatively, create an `cclsp.json` configuration file manually:
 - `rootDir`: Working directory for the LSP server (optional, defaults to ".")
 - `restartInterval`: Auto-restart interval in minutes (optional)
 - `initializationOptions`: LSP server initialization options (optional)
+- `rejectUnhandledRequests`: Reply to server requests cclsp does not handle with a JSON-RPC `MethodNotFound` error instead of ignoring them (optional, defaults to `false`)
 
 The `initializationOptions` field allows you to customize how each LSP server initializes. This is particularly useful for servers like `pylsp` (Python) that have extensive plugin configurations, or servers like `devsense-php-ls` that require specific settings.
 

@@ -37,7 +37,8 @@ import type { Diagnostic, LSPError, LSPServerConfig } from '../types.js';
  */
 export interface LSPMessage {
   jsonrpc: string;
-  id?: number;
+  /** Servers may use string ids for their own requests (TS 7 sends "ts1"). */
+  id?: number | string;
   method?: string;
   params?: unknown;
   result?: unknown;
