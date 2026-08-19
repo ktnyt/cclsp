@@ -213,4 +213,68 @@ describe('JsonRpcTransport', () => {
       transport.rejectAllPending('No-op');
     });
   });
+
+  describe('receiving multi-byte content', () => {
+    // Content-Length counts BYTES. Buffering into a string and slicing by that
+    // count reads short, so the next frame starts at the wrong offset and every
+    // message after it is garbage -- the parser never resynchronises.
+    it('parses a frame containing multi-byte characters', () => {
+      const message: LSPMessage = {
+        jsonrpc: '2.0',
+        method: 'window/logMessage',
+        params: { message: 'handled method in 680.392\u00b5s' },
+      };
+      mock.simulateResponse(message);
+
+      expect(messageHandler).toHaveBeenCalledTimes(1);
+      expect(messageHandler).toHaveBeenCalledWith(message);
+    });
+
+    it('parses the frame that follows a multi-byte one', () => {
+      const first: LSPMessage = {
+        jsonrpc: '2.0',
+        method: 'window/logMessage',
+        params: { message: '\u00b5s \u00e9\u00e8 \u65e5\u672c\u8a9e' },
+      };
+      const second: LSPMessage = {
+        jsonrpc: '2.0',
+        method: 'textDocument/publishDiagnostics',
+        params: { uri: 'file:///a.ts', diagnostics: [] },
+      };
+      mock.simulateResponse(first);
+      mock.simulateResponse(second);
+
+      expect(messageHandler).toHaveBeenCalledTimes(2);
+      expect(messageHandler).toHaveBeenNthCalledWith(1, first);
+      expect(messageHandler).toHaveBeenNthCalledWith(2, second);
+    });
+
+    it('correlates a response whose payload contains multi-byte characters', async () => {
+      const pending = transport.sendRequest('textDocument/hover', {});
+      mock.simulateResponse({
+        jsonrpc: '2.0',
+        id: 1,
+        result: { contents: 'caf\u00e9 \u2014 na\u00efve' },
+      });
+
+      expect(await pending).toEqual({ contents: 'caf\u00e9 \u2014 na\u00efve' });
+    });
+
+    it('parses a frame split mid-character across two chunks', () => {
+      const message: LSPMessage = {
+        jsonrpc: '2.0',
+        method: 'window/logMessage',
+        params: { message: '\u00b5s' },
+      };
+      const content = JSON.stringify(message);
+      const frame = Buffer.from(`Content-Length: ${Buffer.byteLength(content)}\r\n\r\n${content}`);
+      // Split inside the two-byte sequence for U+00B5.
+      const splitAt = frame.indexOf(0xc2) + 1;
+      mock.stdout.emit('data', frame.subarray(0, splitAt));
+      mock.stdout.emit('data', frame.subarray(splitAt));
+
+      expect(messageHandler).toHaveBeenCalledTimes(1);
+      expect(messageHandler).toHaveBeenCalledWith(message);
+    });
+  });
 });
