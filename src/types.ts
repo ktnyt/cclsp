@@ -4,6 +4,13 @@ export interface LSPServerConfig {
   rootDir?: string;
   restartInterval?: number; // in minutes, optional auto-restart interval
   initializationOptions?: unknown; // LSP initialization options
+  /**
+   * Reply to server requests cclsp does not handle with a JSON-RPC
+   * MethodNotFound error instead of ignoring them. Off by default, so existing
+   * setups keep their current behaviour; the capability requests cclsp does
+   * understand are always answered regardless.
+   */
+  rejectUnhandledRequests?: boolean;
 }
 
 export interface Config {

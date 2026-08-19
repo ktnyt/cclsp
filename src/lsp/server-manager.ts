@@ -3,6 +3,7 @@ import { logger } from '../logger.js';
 import { pathToUri } from '../utils.js';
 import { VERSION } from '../version.js';
 import { adapterRegistry } from './adapters/registry.js';
+import { buildClientResponse } from './client-requests.js';
 import { DiagnosticsCache } from './diagnostics.js';
 import { DocumentManager } from './document-manager.js';
 import { JsonRpcTransport } from './json-rpc.js';
@@ -307,7 +308,7 @@ export class ServerManager {
       const { adapter } = serverState;
 
       // Try adapter-specific handlers first for custom requests
-      if (message.id && adapter?.handleRequest) {
+      if (message.id !== undefined && adapter?.handleRequest) {
         adapter
           .handleRequest(message.method, message.params, serverState)
           .then((result) => {
@@ -319,20 +320,28 @@ export class ServerManager {
             });
           })
           .catch((error) => {
-            // Adapter didn't handle it, fall through to standard handling
+            // Adapter didn't handle it -- still owe the server a response.
             logger.debug(
               `[DEBUG handleMessage] Adapter did not handle request: ${message.method} - ${error}\n`
             );
+            this.answerServerRequest(message, serverState);
           });
         return;
       }
 
       // Try adapter-specific notification handlers
-      if (!message.id && adapter?.handleNotification) {
+      if (message.id === undefined && adapter?.handleNotification) {
         const handled = adapter.handleNotification(message.method, message.params, serverState);
         if (handled) {
           return;
         }
+      }
+
+      // Anything still carrying an id is a request, and LSP requires every
+      // request to be answered. Do that before the notification handling below.
+      if (message.id !== undefined) {
+        this.answerServerRequest(message, serverState);
+        return;
       }
 
       // Standard LSP message handling
@@ -359,6 +368,19 @@ export class ServerManager {
           serverState.diagnosticsCache.update(params.uri, params.diagnostics || [], params.version);
         }
       }
+    }
+  }
+
+  /**
+   * Send the response owed to a request the server sent us. See
+   * {@link buildClientResponse} for why an unanswered request is fatal.
+   */
+  private answerServerRequest(message: LSPMessage, serverState: ServerState): void {
+    const response = buildClientResponse(message, {
+      rejectUnhandled: serverState.config.rejectUnhandledRequests,
+    });
+    if (response) {
+      serverState.transport.sendMessage(response);
     }
   }
 
