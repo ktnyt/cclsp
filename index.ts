@@ -4,6 +4,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { logger } from './src/logger.js';
 import { LSPClient } from './src/lsp-client.js';
+import { installShutdownHandlers } from './src/shutdown.js';
 import { diagnosticsTools } from './src/tools/diagnostics.js';
 import { hoverTools } from './src/tools/hover.js';
 import { navigationTools } from './src/tools/navigation.js';
@@ -57,15 +58,8 @@ const allTools = [
 
 registerTools(server, allTools, lspClient);
 
-process.on('SIGINT', () => {
-  lspClient.dispose();
-  process.exit(0);
-});
-
-process.on('SIGTERM', () => {
-  lspClient.dispose();
-  process.exit(0);
-});
+// Covers SIGINT/SIGTERM/SIGHUP and the MCP client closing its end of stdio.
+const shutdown = installShutdownHandlers(lspClient);
 
 async function main() {
   const transport = new StdioServerTransport();
@@ -82,6 +76,5 @@ async function main() {
 
 main().catch((error) => {
   logger.error(`Server error: ${error}\n`);
-  lspClient.dispose();
-  process.exit(1);
+  shutdown(1);
 });
